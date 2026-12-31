@@ -76,7 +76,12 @@ class AudioState:
         self.rms = 0.0
         self.peak = 0.0
         self.beat = 0.0
-        self._energy_avg = 0.0
+        self.beat_seq = 0
+        self.beat_env = 0.0
+        self.flux = 0.0
+        self._prev_bars: List[float] = [0.0] * bars
+        self._flux_avg = 0.0
+        self._flux_dev = 0.0
         self._last_beat_time = 0.0
 
     def update_bars(self, values: List[float], backend: str) -> None:
@@ -97,7 +102,7 @@ class AudioState:
             clean.extend([0.0] * (self.bars_count - len(clean)))
 
         n = len(clean)
-        bass_end = max(1, int(n * 0.22))
+        bass_end = max(1, int(n * 0.20))
         mid_end = max(bass_end + 1, int(n * 0.65))
 
         bass = sum(clean[:bass_end]) / bass_end
@@ -106,16 +111,34 @@ class AudioState:
         peak = max(clean)
         rms = math.sqrt(sum(v * v for v in clean) / n)
 
-        # Transient / beat detection for crisp ECG spikes & electric jitter
-        energy = bass * 0.65 + mid * 0.25 + peak * 0.10
+        # Positive half-wave rectified spectral flux onset detection
+        if len(self._prev_bars) != n:
+            self._prev_bars = [0.0] * n
+        diffs = [max(0.0, clean[i] - self._prev_bars[i]) for i in range(n)]
+        self._prev_bars = clean
+
+        bass_flux = sum(diffs[:bass_end]) / bass_end
+        mid_flux = sum(diffs[bass_end:mid_end]) / max(1, mid_end - bass_end)
+        combined_flux = bass_flux * 0.72 + mid_flux * 0.28
+
+        # Adaptive EMA baseline + mean absolute deviation (works for quiet intros & loud drops)
+        threshold = max(0.022, self._flux_avg + 1.35 * self._flux_dev)
         now = time.monotonic()
-        beat_strength = 0.0
-        if energy > 0.06 and energy > self._energy_avg * 1.38 and (now - self._last_beat_time) > 0.14:
-            beat_strength = min(1.0, (energy - self._energy_avg) * 2.6 + energy * 0.5)
-            self._last_beat_time = now
-        self._energy_avg = self._energy_avg * 0.88 + energy * 0.12
 
         with self._lock:
+            is_beat = (
+                combined_flux > threshold
+                and (bass > 0.08 or peak > 0.12)
+                and (now - self._last_beat_time) > 0.11
+            )
+            if is_beat:
+                self.beat_seq += 1
+                self.beat_env = min(1.0, max(self.beat_env, 0.55 + combined_flux * 3.2))
+                self._last_beat_time = now
+            else:
+                self.beat_env = max(0.0, self.beat_env * 0.84)
+
+            self.flux = min(1.0, max(0.0, combined_flux * 3.5))
             self.status = "ok"
             self.backend = backend
             self.error = ""
@@ -127,7 +150,11 @@ class AudioState:
             self.treble = round(treble, 4)
             self.rms = round(rms, 4)
             self.peak = round(peak, 4)
-            self.beat = round(beat_strength, 4)
+            self.beat = round(self.beat_env, 4)
+
+        # Update adaptive stats AFTER checking current frame so sharp onsets stand out
+        self._flux_avg = self._flux_avg * 0.85 + combined_flux * 0.15
+        self._flux_dev = self._flux_dev * 0.85 + abs(combined_flux - self._flux_avg) * 0.15
 
     def set_error(self, message: str, hint: str = "", backend: str = "none") -> None:
         with self._lock:
@@ -143,6 +170,9 @@ class AudioState:
             self.rms = 0.0
             self.peak = 0.0
             self.beat = 0.0
+            self.beat_env = 0.0
+            self.flux = 0.0
+            self._prev_bars = [0.0] * self.bars_count
 
     def to_json_bytes(self) -> bytes:
         with self._lock:
@@ -158,6 +188,9 @@ class AudioState:
                 "rms": self.rms,
                 "peak": self.peak,
                 "beat": self.beat,
+                "beat_seq": self.beat_seq,
+                "beat_env": round(self.beat_env, 4),
+                "flux": round(self.flux, 4),
                 "bars": [round(v, 3) for v in self.bars],
             }
         return json.dumps(payload, separators=(",", ":"), allow_nan=False).encode("utf-8")
@@ -215,8 +248,8 @@ class AudioCaptureWorker(threading.Thread):
             f"bars = {self.bars}\n"
             "autosens = 1\n"
             "sensitivity = 100\n"
-            "lower_cutoff_freq = 45\n"
-            "higher_cutoff_freq = 12000\n"
+            "lower_cutoff_freq = 40\n"
+            "higher_cutoff_freq = 14000\n"
             "sleep_timer = 0\n"
             "\n"
             "[input]\n"
@@ -234,7 +267,7 @@ class AudioCaptureWorker(threading.Thread):
             "[smoothing]\n"
             "monstercat = 0\n"
             "waves = 0\n"
-            "noise_reduction = 55\n"
+            "noise_reduction = 28\n"
         )
         cfg_path.write_text(config_text, encoding="utf-8")
         self._temp_files.append(cfg_path)

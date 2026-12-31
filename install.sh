@@ -361,8 +361,8 @@ framerate = 60
 bars = 48
 autosens = 1
 sensitivity = 100
-lower_cutoff_freq = 45
-higher_cutoff_freq = 12000
+lower_cutoff_freq = 40
+higher_cutoff_freq = 14000
 
 [input]
 method = pipewire
@@ -379,7 +379,7 @@ frame_delimiter = 10
 [smoothing]
 monstercat = 0
 waves = 0
-noise_reduction = 55
+noise_reduction = 28
 EOF
         success "Created default configuration at ${cava_cfg}"
     else

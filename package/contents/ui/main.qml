@@ -22,7 +22,7 @@ PlasmoidItem {
     readonly property string customCoreColor: Plasmoid.configuration.customCoreColor || "#F8F0FF"
     readonly property string customPrimaryColor: Plasmoid.configuration.customPrimaryColor || "#E879F9"
     readonly property string customAuraColor: Plasmoid.configuration.customAuraColor || "#9333EA"
-    readonly property string visualMode: Plasmoid.configuration.visualMode || "ecg"
+    readonly property string visualMode: Plasmoid.configuration.visualMode || "lightning"
     readonly property real sensitivity: Plasmoid.configuration.sensitivity !== undefined ? Plasmoid.configuration.sensitivity : 1.35
     readonly property real lineThickness: Plasmoid.configuration.lineThickness !== undefined ? Plasmoid.configuration.lineThickness : 2.2
     readonly property real glowIntensity: Plasmoid.configuration.glowIntensity !== undefined ? Plasmoid.configuration.glowIntensity : 1.0
@@ -90,7 +90,7 @@ PlasmoidItem {
     property bool isDestroyed: false
     property var activeXhr: null
 
-    // Latest live audio metrics from audio_bridge.py
+    // Latest live audio metrics from audio_bridge.py (fast attack / medium release)
     property var liveBars: []
     property real liveBass: 0.0
     property real liveMid: 0.0
@@ -98,6 +98,11 @@ PlasmoidItem {
     property real liveRms: 0.0
     property real livePeak: 0.0
     property real liveBeat: 0.0
+    property real liveBeatEnv: 0.0
+    property real liveFlux: 0.0
+    property int lastBeatSeq: -1
+
+    signal beatStrike(real strength)
 
     function isValidHex(hex) {
         return typeof hex === "string" && /^#[0-9A-Fa-f]{6}$/.test(hex)
@@ -146,6 +151,7 @@ PlasmoidItem {
         activeBridgeCmd = cmd
         bridgeStartMs = Date.now()
         autoRetriedOnce = false
+        lastBeatSeq = -1
         backendStatus = "starting"
         backendError = ""
         backendHint = ""
@@ -154,7 +160,6 @@ PlasmoidItem {
     }
 
     function retryAudioBridge() {
-        // Ensure any stalled bridge on this port is cleanly cycled before relaunch
         try {
             var xhr = new XMLHttpRequest()
             xhr.open("POST", bridgeUrl + "/shutdown", true)
@@ -179,6 +184,31 @@ PlasmoidItem {
             bridgeLauncher.disconnectSource(activeBridgeCmd)
             activeBridgeCmd = ""
         }
+    }
+
+    function applyBarsEnvelope(incoming) {
+        if (!Array.isArray(incoming) || incoming.length === 0) {
+            return
+        }
+        var n = incoming.length
+        var cur = liveBars
+        if (!Array.isArray(cur) || cur.length !== n) {
+            var init = []
+            for (var k = 0; k < n; k++) {
+                init.push(Number.isFinite(incoming[k]) ? incoming[k] : 0.0)
+            }
+            liveBars = init
+            return
+        }
+        // Fast attack (0.78) so kicks hit immediately, medium release (0.32) for organic falloff
+        var next = new Array(n)
+        for (var i = 0; i < n; i++) {
+            var target = Number.isFinite(incoming[i]) ? incoming[i] : 0.0
+            var prev = Number.isFinite(cur[i]) ? cur[i] : 0.0
+            var coeff = target >= prev ? 0.78 : 0.32
+            next[i] = prev + (target - prev) * coeff
+        }
+        liveBars = next
     }
 
     function pollAudioFrame() {
@@ -225,14 +255,28 @@ PlasmoidItem {
                     backendName = data.backend || ""
                     backendError = data.error || ""
                     backendHint = data.hint || ""
+
                     liveBass = Number.isFinite(data.bass) ? data.bass : 0.0
                     liveMid = Number.isFinite(data.mid) ? data.mid : 0.0
                     liveTreble = Number.isFinite(data.treble) ? data.treble : 0.0
                     liveRms = Number.isFinite(data.rms) ? data.rms : 0.0
                     livePeak = Number.isFinite(data.peak) ? data.peak : 0.0
-                    liveBeat = Number.isFinite(data.beat) ? data.beat : 0.0
-                    if (Array.isArray(data.bars)) {
-                        liveBars = data.bars
+                    liveBeatEnv = Number.isFinite(data.beat_env) ? data.beat_env : (Number.isFinite(data.beat) ? data.beat : 0.0)
+                    liveBeat = liveBeatEnv
+                    liveFlux = Number.isFinite(data.flux) ? data.flux : 0.0
+
+                    applyBarsEnvelope(data.bars)
+
+                    // Anti-drop beat_seq trigger: fires immediately on every detected onset
+                    if (typeof data.beat_seq === "number" && Number.isFinite(data.beat_seq)) {
+                        var seq = Math.floor(data.beat_seq)
+                        if (lastBeatSeq < 0) {
+                            lastBeatSeq = seq
+                        } else if (seq > lastBeatSeq) {
+                            lastBeatSeq = seq
+                            var strength = Math.min(1.0, Math.max(0.55, liveBeatEnv))
+                            root.beatStrike(strength)
+                        }
                     }
                 } catch (parseErr) {
                     // Ignore malformed transient frame
@@ -319,7 +363,7 @@ PlasmoidItem {
             }
         }
 
-        // Main StormPulse ECG / Lightning Canvas
+        // Main StormPulse Organic Lightning / ECG / Smooth Wave Canvas
         Canvas {
             id: stormCanvas
             anchors.fill: parent
@@ -327,18 +371,32 @@ PlasmoidItem {
             renderStrategy: Canvas.Cooperative
             antialiasing: true
 
-            // Wave state for smooth 30/60 FPS animation
+            // Shared animation state
+            property real elapsedSec: 0.0
+            property real lastFrameMs: 0.0
+            property real localBeatFlash: 0.0
+
+            // Storm Lightning state
+            property int boltSeed: 1337
+            property int polarityFlip: 1
+            property var spinePolarity: []
+            property var activeBranches: []
+            property real idleSparkTimer: 0.0
+
+            // ECG ring buffer state
             property int sampleCount: 144
             property var ecgBuffer: []
             property real scrollAccum: 0.0
             property real pulsePhase: -1.0
             property real pulseAmplitude: 0.0
-            property real pulseSpeed: 0.042
+            property real pulseSpeed: 0.046
             property real idleTimerSec: 0.0
-            property real lastBeatSec: 0.0
-            property real elapsedSec: 0.0
-            property real lastFrameMs: 0.0
             property real smoothedEnergy: 0.0
+
+            function seededRand(seed) {
+                var x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453
+                return x - Math.floor(x)
+            }
 
             function ensureBuffer() {
                 if (!ecgBuffer || ecgBuffer.length !== sampleCount) {
@@ -350,84 +408,278 @@ PlasmoidItem {
                 }
             }
 
+            function ensurePolarity(count) {
+                if (!spinePolarity || spinePolarity.length !== count) {
+                    var pol = []
+                    for (var i = 0; i < count; i++) {
+                        var r = seededRand(boltSeed + i * 7.3)
+                        pol.push(r > 0.5 ? 1 : -1)
+                    }
+                    spinePolarity = pol
+                }
+            }
+
             Component.onCompleted: {
                 ensureBuffer()
+                ensurePolarity(33)
                 lastFrameMs = Date.now()
             }
 
-            // Realistic cardiac P-Q-R-S-T waveform template for phase in [0, 1]
+            Connections {
+                target: root
+                function onBeatStrike(strength) {
+                    stormCanvas.onBeatStrike(strength)
+                }
+            }
+
+            function onBeatStrike(strength) {
+                var s = Math.min(1.0, Math.max(0.45, strength))
+                localBeatFlash = Math.min(1.0, Math.max(localBeatFlash, s))
+                boltSeed = (boltSeed * 1664525 + 1013904223) % 2147483647
+                polarityFlip = -polarityFlip
+
+                // Update organic polarity along the lightning spine on every beat
+                var count = 33
+                var pol = new Array(count)
+                for (var i = 0; i < count; i++) {
+                    var r = seededRand(boltSeed + i * 13.7)
+                    var groupSign = (Math.floor(i / 2) % 2 === 0) ? 1 : -1
+                    pol[i] = (r > 0.30 ? groupSign : -groupSign) * polarityFlip
+                }
+                spinePolarity = pol
+
+                // Spawn 2-4 forked lightning branches from the highest active peaks
+                if (root.visualMode === "lightning" && width > 8 && height > 8) {
+                    spawnForkedBranches(s)
+                }
+
+                // Beat-locked ECG trigger (allows pre-empting active pulse after phase > 0.45)
+                if (root.visualMode === "ecg") {
+                    if (pulsePhase < 0.0 || pulsePhase > 0.45) {
+                        pulsePhase = 0.0
+                        pulseAmplitude = Math.min(0.96, Math.max(0.36, s * 0.85 + root.liveBass * 0.45))
+                        pulseSpeed = 0.046 + Math.min(0.032, s * 0.025)
+                        idleTimerSec = 0.0
+                    }
+                }
+            }
+
+            // Recursive midpoint displacement for natural sharp lightning fractures
+            // When spineMode=true, keeps horizontal progression clean so the bolt never folds back over itself
+            function subdivideLightning(p1, p2, roughness, depth, seed, spineMode) {
+                if (depth <= 0) {
+                    return [p1, p2]
+                }
+                var mx = (p1.x + p2.x) * 0.5
+                var my = (p1.y + p2.y) * 0.5
+                var dx = p2.x - p1.x
+                var dy = p2.y - p1.y
+                var len = Math.sqrt(dx * dx + dy * dy)
+                if (len < 1.5) {
+                    return [p1, p2]
+                }
+                var rand = (seededRand(seed * 1.37 + depth * 31.1) - 0.5) * 2.0
+                var mid
+                if (spineMode) {
+                    var segW = Math.abs(dx)
+                    var jitterY = rand * roughness * Math.max(segW, len * 0.45) * 0.42
+                    var jitterX = (seededRand(seed * 2.71 + depth * 17.3) - 0.5) * segW * 0.22
+                    mid = { x: mx + jitterX, y: my + jitterY }
+                } else {
+                    var nx = -dy / len
+                    var ny = dx / len
+                    var disp = rand * roughness * len * 0.45
+                    mid = { x: mx + nx * disp, y: my + ny * disp }
+                }
+
+                var left = subdivideLightning(p1, mid, roughness * 0.62, depth - 1, seed * 2.13 + 1.7, spineMode)
+                var right = subdivideLightning(mid, p2, roughness * 0.62, depth - 1, seed * 3.17 + 5.3, spineMode)
+                return left.slice(0, left.length - 1).concat(right)
+            }
+
+            function buildMirroredLightningSpine(w, h) {
+                var midY = h * 0.54
+                var maxAmp = Math.max(8.0, h * 0.43)
+                var isSilent = (root.backendStatus !== "ok" || root.liveRms < 0.015)
+
+                var halfSteps = 16
+                var totalNodes = halfSteps * 2 + 1 // 33 anchor nodes (mirrored center-out)
+                ensurePolarity(totalNodes)
+
+                var bars = root.liveBars
+                var barCount = (bars && bars.length > 0) ? bars.length : 48
+                var anchors = []
+
+                for (var i = 0; i < totalNodes; i++) {
+                    var u = i / (totalNodes - 1) // 0.0 (left) -> 0.5 (center) -> 1.0 (right)
+                    var distFromCenter = Math.abs(u - 0.5) * 2.0 // 0.0 at center, 1.0 at edges
+                    var edgeEnv = Math.pow(Math.max(0.0, Math.sin(u * Math.PI)), 0.72)
+
+                    var x = u * w
+                    var y = midY
+
+                    if (isSilent) {
+                        if (root.idlePulse) {
+                            var calmWave = Math.sin(elapsedSec * 2.2 + u * 8.0) * 0.055
+                            var microSpark = Math.sin(elapsedSec * 6.8 + seededRand(boltSeed + i) * 6.28) * 0.025
+                            y = midY - (calmWave + microSpark) * edgeEnv * maxAmp
+                        }
+                    } else {
+                        // Map center -> low bass/kick bars, edges -> mid & treble bars
+                        var bIdx = Math.min(barCount - 1, Math.floor(distFromCenter * (barCount * 0.85)))
+                        var bandVal = (bars && bars.length > 0) ? bars[bIdx] : 0.0
+                        var scaled = Math.min(1.0, bandVal * root.sensitivity * (0.78 + localBeatFlash * 0.42))
+
+                        // Subtle living drift between beats driven by mid/treble/flux
+                        var drift = (seededRand(boltSeed + i * 5.9) - 0.5) * 0.34
+                        var flow = Math.sin(elapsedSec * 14.0 + i * 0.9) * (0.04 + root.liveTreble * 0.14 + root.liveFlux * 0.16)
+                        var pol = spinePolarity[i] !== undefined ? spinePolarity[i] : 1
+                        var rawAmp = (scaled * (0.72 + Math.abs(drift)) * pol + flow) * edgeEnv
+                        if (root.electricJitter && localBeatFlash > 0.2) {
+                            rawAmp += (seededRand(boltSeed + i * 21.3 + Math.floor(elapsedSec * 18)) - 0.5) * 0.24 * localBeatFlash * edgeEnv
+                        }
+                        y = midY - Math.max(-0.96, Math.min(0.96, rawAmp)) * maxAmp
+                    }
+                    anchors.push({ x: x, y: y })
+                }
+
+                // Subdivide segments with deterministic midpoint displacement (depth 2)
+                var roughness = isSilent ? 0.14 : Math.min(0.88, 0.34 + localBeatFlash * 0.42 + root.liveFlux * 0.22)
+                var finalPts = [anchors[0]]
+                for (var s = 0; s < anchors.length - 1; s++) {
+                    var segPts = subdivideLightning(
+                        anchors[s],
+                        anchors[s + 1],
+                        roughness,
+                        2,
+                        boltSeed + s * 17.31,
+                        true
+                    )
+                    for (var p = 1; p < segPts.length; p++) {
+                        finalPts.push(segPts[p])
+                    }
+                }
+                return finalPts
+            }
+
+            function spawnForkedBranches(strength) {
+                var w = width
+                var h = height
+                var spine = buildMirroredLightningSpine(w, h)
+                if (spine.length < 16) {
+                    return
+                }
+
+                var midY = h * 0.54
+                var branchCount = Math.min(4, Math.max(2, Math.floor(2 + strength * 2.2)))
+                var branches = activeBranches ? activeBranches.slice() : []
+
+                for (var b = 0; b < branchCount; b++) {
+                    var rIdx = seededRand(boltSeed + b * 43.17)
+                    // Favor central 60% of the bolt where bass/kick energy peaks
+                    var idx = Math.floor(spine.length * (0.20 + rIdx * 0.60))
+                    var start = spine[idx]
+                    var dirY = (start.y <= midY) ? -1 : 1
+                    if (seededRand(boltSeed + b * 19.3) > 0.72) {
+                        dirY = -dirY
+                    }
+                    var dirX = (seededRand(boltSeed + b * 29.9) > 0.5 ? 1 : -1)
+                    var reachX = (w * (0.06 + seededRand(boltSeed + b * 11.7) * 0.11)) * dirX
+                    var reachY = (h * (0.16 + strength * 0.26)) * dirY
+
+                    var end = {
+                        x: Math.max(6, Math.min(w - 6, start.x + reachX)),
+                        y: Math.max(4, Math.min(h - 4, start.y + reachY))
+                    }
+                    var pts = subdivideLightning(start, end, 0.78, 3, boltSeed + b * 97.3, false)
+                    branches.push({
+                        points: pts,
+                        alpha: 0.85 + seededRand(boltSeed + b * 5.1) * 0.15,
+                        width: Math.max(0.85, root.lineThickness * (0.48 + strength * 0.22))
+                    })
+                }
+
+                // Cap branch pool to prevent overload on rapid double-kick passages
+                if (branches.length > 10) {
+                    branches = branches.slice(branches.length - 10)
+                }
+                activeBranches = branches
+            }
+
+            // Realistic cardiac P-Q-R-S-T waveform template for secondary ECG mode
             function samplePQRST(p) {
-                if (p < 0.0 || p > 1.0) {
-                    return 0.0
-                }
-                if (p < 0.15) {
-                    // P wave: soft atrial bump
-                    return 0.14 * Math.sin((p / 0.15) * Math.PI)
-                }
-                if (p < 0.23) {
-                    // PR flat segment
-                    return 0.0
-                }
-                if (p < 0.29) {
-                    // Q dip: crisp negative drop
-                    var q = (p - 0.23) / 0.06
-                    return -0.22 * Math.sin(q * Math.PI)
-                }
+                if (p < 0.0 || p > 1.0) return 0.0
+                if (p < 0.15) return 0.14 * Math.sin((p / 0.15) * Math.PI)
+                if (p < 0.23) return 0.0
+                if (p < 0.29) return -0.22 * Math.sin(((p - 0.23) / 0.06) * Math.PI)
                 if (p < 0.39) {
-                    // R spike: razor-sharp lightning peak
                     var r = (p - 0.29) / 0.10
                     return r < 0.5 ? (r * 2.0) : (2.0 - r * 2.0)
                 }
                 if (p < 0.48) {
-                    // S dip: sharp negative rebound
                     var s = (p - 0.39) / 0.09
                     return -0.42 * (s < 0.45 ? (s / 0.45) : (1.0 - (s - 0.45) / 0.55))
                 }
-                if (p < 0.58) {
-                    // ST segment
-                    return 0.02
-                }
-                if (p < 0.82) {
-                    // T wave: smooth recovery dome
-                    var t = (p - 0.58) / 0.24
-                    return 0.21 * Math.sin(t * Math.PI)
-                }
+                if (p < 0.58) return 0.02
+                if (p < 0.82) return 0.21 * Math.sin(((p - 0.58) / 0.24) * Math.PI)
                 return 0.0
             }
 
             function stepSimulation(dt) {
                 ensureBuffer()
                 elapsedSec += dt
-                var energy = Math.min(1.8, (root.liveBass * 0.58 + root.liveMid * 0.28 + root.livePeak * 0.24) * root.sensitivity)
-                smoothedEnergy = smoothedEnergy * 0.72 + energy * 0.28
 
-                var isAudioActive = root.backendStatus === "ok" && (smoothedEnergy > 0.025 || root.livePeak > 0.03)
+                // Smooth decay for beat flash (~180-220ms)
+                localBeatFlash = Math.max(0.0, Math.max(localBeatFlash - dt * 4.8, root.liveBeatEnv * 0.9))
 
-                if (root.visualMode === "ecg") {
-                    if (isAudioActive) {
-                        idleTimerSec = 0.0
-                        var cooldown = root.liveBeat > 0.15 ? 0.18 : 0.34
-                        if (pulsePhase < 0.0 && (elapsedSec - lastBeatSec) > cooldown) {
-                            if (root.liveBeat > 0.08 || smoothedEnergy > 0.09) {
-                                pulsePhase = 0.0
-                                pulseAmplitude = Math.min(0.95, Math.max(0.28, smoothedEnergy * 1.15 + root.liveBeat * 0.45))
-                                pulseSpeed = 0.040 + Math.min(0.028, smoothedEnergy * 0.025)
-                                lastBeatSec = elapsedSec
-                            }
+                // Decay forked lightning branches smoothly (~140-220ms)
+                if (activeBranches && activeBranches.length > 0) {
+                    var kept = []
+                    for (var b = 0; b < activeBranches.length; b++) {
+                        var br = activeBranches[b]
+                        var nextAlpha = br.alpha - dt * 5.2
+                        if (nextAlpha > 0.03) {
+                            kept.push({
+                                points: br.points,
+                                alpha: nextAlpha,
+                                width: br.width
+                            })
                         }
-                    } else if (root.idlePulse) {
+                    }
+                    activeBranches = kept
+                }
+
+                // Occasional gentle standby spark when idlePulse is enabled in Lightning mode
+                var isSilent = (root.backendStatus !== "ok" || root.liveRms < 0.015)
+                if (root.visualMode === "lightning" && isSilent && root.idlePulse) {
+                    idleSparkTimer += dt
+                    if (idleSparkTimer > 2.4) {
+                        idleSparkTimer = 0.0
+                        boltSeed = (boltSeed + 7919) % 2147483647
+                        localBeatFlash = 0.22
+                    }
+                } else {
+                    idleSparkTimer = 0.0
+                }
+
+                // Secondary ECG mode ring-buffer update (strictly beat_seq driven, no fake metronome)
+                if (root.visualMode === "ecg") {
+                    var energy = Math.min(1.6, (root.liveBass * 0.65 + root.liveMid * 0.25 + root.livePeak * 0.15) * root.sensitivity)
+                    smoothedEnergy = smoothedEnergy * 0.55 + energy * 0.45
+                    var isAudioActive = (root.backendStatus === "ok" && root.liveRms >= 0.015)
+
+                    if (!isAudioActive && root.idlePulse) {
                         idleTimerSec += dt
-                        if (pulsePhase < 0.0 && idleTimerSec >= 1.65) {
+                        if (pulsePhase < 0.0 && idleTimerSec >= 1.75) {
                             idleTimerSec = 0.0
                             pulsePhase = 0.0
                             pulseAmplitude = 0.24
-                            pulseSpeed = 0.032
+                            pulseSpeed = 0.034
                         }
-                    } else {
+                    } else if (isAudioActive) {
                         idleTimerSec = 0.0
                     }
 
-                    // Advance ring buffer at a consistent 62 steps/sec regardless of 30/60 FPS cap
                     scrollAccum += dt * 62.0
                     var steps = Math.min(6, Math.floor(scrollAccum))
                     scrollAccum -= steps
@@ -437,21 +689,18 @@ PlasmoidItem {
                         var sampleVal = 0.0
                         if (pulsePhase >= 0.0) {
                             sampleVal = samplePQRST(pulsePhase) * pulseAmplitude
-                            if (root.electricJitter && isAudioActive && pulsePhase > 0.27 && pulsePhase < 0.49 && pulseAmplitude > 0.42) {
-                                sampleVal += (Math.random() - 0.5) * 0.18 * pulseAmplitude
+                            if (root.electricJitter && isAudioActive && pulsePhase > 0.27 && pulsePhase < 0.49 && pulseAmplitude > 0.4) {
+                                sampleVal += (seededRand(boltSeed + s * 9.3 + elapsedSec * 12) - 0.5) * 0.18 * pulseAmplitude
                             }
                             pulsePhase += pulseSpeed
                             if (pulsePhase > 1.0) {
                                 pulsePhase = -1.0
                             }
                         } else if (isAudioActive) {
-                            var ripple = Math.sin(elapsedSec * 28.0 + s * 0.7) * root.liveMid * 0.11 * root.sensitivity
-                            var highSpark = (Math.random() - 0.5) * root.liveTreble * 0.14 * root.sensitivity
-                            sampleVal = ripple + (root.electricJitter ? highSpark : 0.0)
+                            sampleVal = Math.sin(elapsedSec * 28.0 + s * 0.7) * root.liveMid * 0.09 * root.sensitivity
                         } else if (root.idlePulse) {
                             sampleVal = Math.sin(elapsedSec * 2.2) * 0.009
                         }
-
                         buf.shift()
                         buf.push(Math.max(-0.95, Math.min(0.95, sampleVal)))
                     }
@@ -462,8 +711,8 @@ PlasmoidItem {
             function createFadeGradient(ctx, w, hexColor, alpha) {
                 var grad = ctx.createLinearGradient(0, 0, w, 0)
                 grad.addColorStop(0.0, root.hexToRgba(hexColor, 0.0))
-                grad.addColorStop(0.13, root.hexToRgba(hexColor, alpha))
-                grad.addColorStop(0.87, root.hexToRgba(hexColor, alpha))
+                grad.addColorStop(0.12, root.hexToRgba(hexColor, alpha))
+                grad.addColorStop(0.88, root.hexToRgba(hexColor, alpha))
                 grad.addColorStop(1.0, root.hexToRgba(hexColor, 0.0))
                 return grad
             }
@@ -474,6 +723,10 @@ PlasmoidItem {
                 var pts = []
                 var i = 0
 
+                if (root.visualMode === "lightning") {
+                    return buildMirroredLightningSpine(w, h)
+                }
+
                 if (root.visualMode === "ecg") {
                     ensureBuffer()
                     var n = ecgBuffer.length
@@ -481,50 +734,29 @@ PlasmoidItem {
                         return pts
                     }
                     for (i = 0; i < n; i++) {
-                        var x = (i / (n - 1)) * w
-                        var y = midY - ecgBuffer[i] * maxAmp
-                        pts.push({ x: x, y: y })
-                    }
-                    return pts
-                }
-
-                var bars = root.liveBars
-                var barCount = (bars && bars.length > 0) ? bars.length : 48
-                var isSilent = root.backendStatus !== "ok" || root.livePeak < 0.02
-
-                if (root.visualMode === "lightning") {
-                    var segs = Math.max(36, barCount)
-                    for (i = 0; i < segs; i++) {
-                        var lx = (i / (segs - 1)) * w
-                        var idx = Math.min(barCount - 1, Math.floor((i / segs) * barCount))
-                        var v = (bars && bars.length > 0 ? bars[idx] : 0.0) * root.sensitivity
-                        var edgeEnv = Math.sin((i / (segs - 1)) * Math.PI)
-                        var sign = (i % 2 === 0) ? 1 : -1
-                        var ly = midY
-                        if (isSilent && root.idlePulse) {
-                            ly = midY - Math.sin(elapsedSec * 3.5 + i * 0.35) * (maxAmp * 0.05) * edgeEnv
-                        } else if (!isSilent) {
-                            var jitter = root.electricJitter ? ((Math.random() - 0.5) * 0.24 * v) : 0.0
-                            ly = midY - Math.max(-0.95, Math.min(0.95, (v * sign * 0.85 + jitter) * edgeEnv)) * maxAmp
-                        }
-                        pts.push({ x: lx, y: ly })
+                        pts.push({ x: (i / (n - 1)) * w, y: midY - ecgBuffer[i] * maxAmp })
                     }
                     return pts
                 }
 
                 // Smooth Wave mode
+                var bars = root.liveBars
+                var barCount = (bars && bars.length > 0) ? bars.length : 48
+                var isSilent = root.backendStatus !== "ok" || root.liveRms < 0.015
                 var count = Math.max(32, barCount)
                 for (i = 0; i < count; i++) {
-                    var sx = (i / (count - 1)) * w
-                    var bIdx = Math.min(barCount - 1, Math.floor((i / count) * barCount))
+                    var u = i / (count - 1)
+                    var sx = u * w
+                    var distFromCenter = Math.abs(u - 0.5) * 2.0
+                    var bIdx = Math.min(barCount - 1, Math.floor(distFromCenter * (barCount * 0.85)))
                     var sv = (bars && bars.length > 0 ? bars[bIdx] : 0.0) * root.sensitivity
-                    var env = Math.sin((i / (count - 1)) * Math.PI)
-                    var wavePhase = Math.sin(elapsedSec * 6.0 + i * 0.42)
+                    var env = Math.sin(u * Math.PI)
+                    var wavePhase = Math.sin(elapsedSec * 7.5 + i * 0.42)
                     var sy = midY
                     if (isSilent && root.idlePulse) {
                         sy = midY - Math.sin(elapsedSec * 2.4 + i * 0.25) * (maxAmp * 0.07) * env
                     } else if (!isSilent) {
-                        sy = midY - Math.max(-0.95, Math.min(0.95, sv * wavePhase * 0.92 * env)) * maxAmp
+                        sy = midY - Math.max(-0.95, Math.min(0.95, sv * wavePhase * (0.85 + localBeatFlash * 0.25) * env)) * maxAmp
                     }
                     pts.push({ x: sx, y: sy })
                 }
@@ -564,63 +796,67 @@ PlasmoidItem {
                 var pal = root.activePalette
                 var midY = h * 0.54
                 var glow = root.glowIntensity
-                // Proportionally scale thickness on compact widget sizes to prevent vertical clipping
+                var flash = localBeatFlash
                 var sizeScale = Math.max(0.7, Math.min(1.15, h / 120.0))
                 var thickness = root.lineThickness * sizeScale
 
-                // Layer 0: Ambient luminous baseline (with horizontal fade-out)
-                ctx.save()
+                // Layer 0: Ambient luminous baseline (25% alpha, horizontal fade-out)
                 ctx.beginPath()
                 ctx.moveTo(0, midY)
                 ctx.lineTo(w, midY)
                 ctx.lineWidth = 1.0
                 ctx.strokeStyle = createFadeGradient(ctx, w, pal.baseline, 0.25)
                 ctx.stroke()
-                ctx.restore()
 
                 var pts = buildPoints(w, h)
                 if (pts.length < 2) {
                     return
                 }
+                var isLightning = (root.visualMode === "lightning")
                 var useSmooth = (root.visualMode === "smooth")
 
                 ctx.lineCap = "round"
-                ctx.lineJoin = root.visualMode === "lightning" ? "miter" : "round"
+                ctx.lineJoin = isLightning ? "bevel" : "round"
                 ctx.miterLimit = 4
 
-                // Layer 1: Wide Outer Aura / Bloom (#9333EA deep violet)
+                // Layer 1: Wide Outer Bloom (#9333EA) — expands on beat strike like illuminating storm clouds
                 if (glow > 0.05) {
                     tracePath(ctx, pts, useSmooth)
-                    ctx.lineWidth = thickness * 6.4
-                    ctx.strokeStyle = createFadeGradient(ctx, w, pal.aura, Math.min(0.46, 0.21 * glow))
+                    ctx.lineWidth = thickness * (6.2 + flash * 3.8)
+                    ctx.strokeStyle = createFadeGradient(ctx, w, pal.aura, Math.min(0.58, (0.20 + flash * 0.24) * glow))
                     ctx.stroke()
 
-                    // Layer 2: Primary Neon Glow (#E879F9 storm magenta)
+                    // Layer 2: Plasma Glow (#E879F9)
                     tracePath(ctx, pts, useSmooth)
-                    ctx.lineWidth = thickness * 2.7
-                    ctx.strokeStyle = createFadeGradient(ctx, w, pal.primary, Math.min(0.88, 0.56 * glow))
+                    ctx.lineWidth = thickness * (2.6 + flash * 1.4)
+                    ctx.strokeStyle = createFadeGradient(ctx, w, pal.primary, Math.min(0.92, (0.54 + flash * 0.28) * glow))
                     ctx.stroke()
                 }
 
-                // Optional secondary lightning branch arc on heavy beats in Lightning mode
-                if (root.visualMode === "lightning" && root.liveBeat > 0.25 && glow > 0.1 && pts.length > 8) {
-                    ctx.beginPath()
-                    var startIdx = Math.floor(pts.length * 0.25)
-                    var endIdx = Math.floor(pts.length * 0.75)
-                    ctx.moveTo(pts[startIdx].x, pts[startIdx].y)
-                    for (var b = startIdx + 2; b < endIdx; b += 3) {
-                        var offset = (Math.random() - 0.5) * h * 0.24 * root.liveBeat
-                        ctx.lineTo(pts[b].x, pts[b].y + offset)
+                // Layer 3: Forked Lightning Branches (smooth decay after each beat)
+                if (isLightning && activeBranches && activeBranches.length > 0) {
+                    for (var b = 0; b < activeBranches.length; b++) {
+                        var br = activeBranches[b]
+                        if (!br.points || br.points.length < 2) {
+                            continue
+                        }
+                        if (glow > 0.05) {
+                            tracePath(ctx, br.points, false)
+                            ctx.lineWidth = br.width * 2.8
+                            ctx.strokeStyle = root.hexToRgba(pal.primary, Math.min(0.75, br.alpha * 0.52 * glow))
+                            ctx.stroke()
+                        }
+                        tracePath(ctx, br.points, false)
+                        ctx.lineWidth = br.width
+                        ctx.strokeStyle = root.hexToRgba(pal.core, Math.min(0.95, br.alpha * 0.88))
+                        ctx.stroke()
                     }
-                    ctx.lineWidth = Math.max(1.0, thickness * 0.75)
-                    ctx.strokeStyle = createFadeGradient(ctx, w, pal.primary, Math.min(0.72, 0.48 * glow))
-                    ctx.stroke()
                 }
 
-                // Layer 3: Crisp Electric White Core Line (#F8F0FF)
+                // Layer 4: Crisp Electric White Core (#F8F0FF)
                 tracePath(ctx, pts, useSmooth)
-                ctx.lineWidth = thickness
-                ctx.strokeStyle = createFadeGradient(ctx, w, pal.core, 0.98)
+                ctx.lineWidth = thickness * (1.0 + flash * 0.22)
+                ctx.strokeStyle = createFadeGradient(ctx, w, pal.core, 0.99)
                 ctx.stroke()
             }
         }

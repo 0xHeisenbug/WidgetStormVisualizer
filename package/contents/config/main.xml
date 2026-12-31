@@ -17,7 +17,7 @@
       <default>#9333EA</default>
     </entry>
     <entry name="visualMode" type="String">
-      <default>ecg</default>
+      <default>lightning</default>
     </entry>
     <entry name="sensitivity" type="Double">
       <default>1.35</default>

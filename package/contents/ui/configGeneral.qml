@@ -28,8 +28,8 @@ QQC2.ScrollView {
     ]
 
     readonly property var modeModel: [
+        { label: "Storm Lightning (Beat-Reactive)", value: "lightning" },
         { label: "ECG Heartbeat (P-Q-R-S-T)", value: "ecg" },
-        { label: "Lightning Spike", value: "lightning" },
         { label: "Smooth Wave", value: "smooth" }
     ]
 
@@ -68,7 +68,7 @@ QQC2.ScrollView {
         cfg_customCoreColor = "#F8F0FF"
         cfg_customPrimaryColor = "#E879F9"
         cfg_customAuraColor = "#9333EA"
-        cfg_visualMode = "ecg"
+        cfg_visualMode = "lightning"
         cfg_sensitivity = 1.35
         cfg_lineThickness = 2.2
         cfg_glowIntensity = 1.0
