@@ -7,7 +7,20 @@
 [![Display Server](https://img.shields.io/badge/Session-Wayland%20%26%20X11-9333ea.svg)](#)
 [![Audio](https://img.shields.io/badge/Audio-PipeWire%20%2F%20PulseAudio-c084fc.svg)](#)
 
+<p align="center">
+  <img src="assets/preview-desktop.png" alt="StormPulse Visualizer on Garuda Linux KDE Plasma 6 with BackgroundStorm.mp4" width="100%" />
+</p>
+
 A native, permanently docked **KDE Plasma 6 desktop widget (Plasmoid)** that renders a razor-sharp **ECG heartbeat (P-Q-R-S-T)** and **lightning discharge** audio visualizer directly on your desktop — paired with an optional matching **Storm Live Background** (`background/BackgroundStorm.mp4`). Crafted to blend seamlessly with **Garuda Linux Dr460nized** dark violet/magenta glassmorphism aesthetics while staying lightweight across any KDE Plasma 6 distro.
+
+---
+
+## 🖼️ Previews & Gallery
+
+| Storm Live Background (`BackgroundStorm.mp4`) | StormPulse Visual Modes & Color Presets |
+| :---: | :---: |
+| ![Storm Live Background Preview](assets/preview-background.png) | ![StormPulse Widget Modes & Presets](assets/preview-widget.png) |
+| *Extracted lightning frame from `background/BackgroundStorm.mp4`* | *ECG Heartbeat, Lightning Spike & Smooth Wave + 3 Neon Palettes* |
 
 ---
 

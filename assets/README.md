@@ -1,8 +1,9 @@
 # Preview Assets
 
-Place desktop screenshots or animated WebP/GIF previews of **StormPulse Visualizer** running on KDE Plasma 6 (e.g., Garuda Linux Dr460nized) in this directory and reference them in the root `README.md`.
+Visual preview assets for **StormPulse Visualizer (`WidgetStormVisualizer`)** referenced in the root [README.md](../README.md):
 
-Suggested filenames:
-- `stormpulse-preview.png` — Desktop overview showing the transparent Storm Violet ECG widget
-- `stormpulse-modes.gif` — Short loop showcasing ECG Heartbeat, Lightning Spike, and Smooth Wave modes
-- `stormpulse-settings.png` — KDE Plasma 6 widget configuration dialog
+| File | Resolution | Description |
+| :--- | :---: | :--- |
+| [preview-desktop.png](preview-desktop.png) | `1600×900` | Hero desktop preview compositing `BackgroundStorm.mp4` with the transparent StormPulse ECG widget in Garuda Linux KDE Plasma 6 (Dr460nized) style |
+| [preview-widget.png](preview-widget.png) | `1600×900` | Visual comparison of all 3 waveform modes (`ECG Heartbeat`, `Lightning Spike`, `Smooth Wave`) and all 3 built-in neon palettes (`Storm Violet`, `Cyber Cyan`, `Crimson Pulse`) |
+| [preview-background.png](preview-background.png) | `640×360` | Peak lightning frame extracted directly from `background/BackgroundStorm.mp4` |
