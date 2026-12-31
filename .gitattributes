@@ -4,3 +4,8 @@
 *.qml text eol=lf
 *.xml text eol=lf
 *.json text eol=lf
+
+*.mp4 binary
+*.png binary
+*.gif binary
+*.webp binary

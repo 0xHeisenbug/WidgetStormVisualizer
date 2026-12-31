@@ -1,13 +1,13 @@
 # ⚡ StormPulse Visualizer (`WidgetStormVisualizer`)
 
-**StormPulse — ECG Heartbeat & Lightning Pulse Audio Visualizer for KDE Plasma 6**
+**StormPulse — ECG Heartbeat & Lightning Pulse Audio Visualizer + Storm Live Background for KDE Plasma 6**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-a855f7.svg)](LICENSE)
 [![KDE Plasma](https://img.shields.io/badge/KDE%20Plasma-6.x-e879f9.svg)](https://kde.org/plasma-desktop/)
 [![Display Server](https://img.shields.io/badge/Session-Wayland%20%26%20X11-9333ea.svg)](#)
 [![Audio](https://img.shields.io/badge/Audio-PipeWire%20%2F%20PulseAudio-c084fc.svg)](#)
 
-A native, permanently docked **KDE Plasma 6 desktop widget (Plasmoid)** that renders a razor-sharp **ECG heartbeat (P-Q-R-S-T)** and **lightning discharge** audio visualizer directly on your desktop. Crafted to blend seamlessly with **Garuda Linux Dr460nized** dark violet/magenta glassmorphism aesthetics — while remaining lightweight and distro-agnostic across any KDE Plasma 6 desktop.
+A native, permanently docked **KDE Plasma 6 desktop widget (Plasmoid)** that renders a razor-sharp **ECG heartbeat (P-Q-R-S-T)** and **lightning discharge** audio visualizer directly on your desktop — paired with an optional matching **Storm Live Background** (`background/BackgroundStorm.mp4`). Crafted to blend seamlessly with **Garuda Linux Dr460nized** dark violet/magenta glassmorphism aesthetics while staying lightweight across any KDE Plasma 6 distro.
 
 ---
 
@@ -22,38 +22,72 @@ A native, permanently docked **KDE Plasma 6 desktop widget (Plasmoid)** that ren
   - `ECG Heartbeat` *(default)* — authentic scrolling cardiac P-Q-R-S-T pulse monitor.
   - `Lightning Spike` — high-voltage jagged plasma arc with beat-reactive forked arcs.
   - `Smooth Wave` — fluid luminous oscilloscope ribbon.
+- **Matching Storm Live Background (`background/BackgroundStorm.mp4`)**
+  - Optional animated storm wallpaper installed cleanly into `${XDG_DATA_HOME:-$HOME/.local/share}/wallpapers/WidgetStormVisualizer/BackgroundStorm.mp4` (or any custom `--bg-dir`).
 - **Native KDE Plasma 6 Architecture**
   - Works natively on **Wayland & X11**, persists across reboots, never appears in the taskbar or Alt+Tab, and can be freely resized and positioned anywhere on the desktop.
-  - **Auto-detecting Audio Engine**: Uses `cava` (raw ASCII pipe) as the primary backend with automatic fallback to `parec` / `pw-cat` for **PipeWire** and **PulseAudio**.
-  - **Zero Zombie Processes**: Multi-layer lifecycle protection (explicit `/shutdown` on widget removal, 6-second heartbeat watchdog, and Linux `PR_SET_PDEATHSIG` for child audio processes).
+  - **Auto-detecting Audio Engine**: Uses `cava` (raw ASCII pipe) as primary backend with automatic fallback to `parec` / `pw-cat` for **PipeWire** and **PulseAudio**.
+  - **Zero Zombie Processes**: Multi-layer lifecycle protection (`POST /shutdown` on widget removal, 6-second idle watchdog, and Linux `PR_SET_PDEATHSIG` for child audio processes).
 - **Lightweight Performance**
   - Configurable **30 FPS / 60 FPS** cap — runs smoothly on both physical GPUs and virtual machines (e.g., VMware Workstation Pro).
 
 ---
 
-## 🚀 Quick Install (1 Command)
+## 🚀 Installation Options
 
-Safe for **Bash**, **Zsh**, and **Fish** users:
+Safe for **Bash**, **Zsh**, and **Fish** users.
+
+### Interactive Menu (Choose Widget / Background / All)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/0xHeisenbug/WidgetStormVisualizer/main/install.sh | bash
 ```
 
-### Manual Install
+### Direct CLI Flags (Non-Interactive One-Liners)
+
+```bash
+# Install everything (Widget + Live Background)
+curl -fsSL https://raw.githubusercontent.com/0xHeisenbug/WidgetStormVisualizer/main/install.sh | bash -s -- --all
+
+# Install Widget only (KDE Plasma 6 Plasmoid)
+curl -fsSL https://raw.githubusercontent.com/0xHeisenbug/WidgetStormVisualizer/main/install.sh | bash -s -- --widget-only
+
+# Install Live Background only (BackgroundStorm.mp4)
+curl -fsSL https://raw.githubusercontent.com/0xHeisenbug/WidgetStormVisualizer/main/install.sh | bash -s -- --background-only
+
+# Custom background folder + skip prompts
+curl -fsSL https://raw.githubusercontent.com/0xHeisenbug/WidgetStormVisualizer/main/install.sh | bash -s -- --all --bg-dir "$HOME/Videos/Wallpapers" --yes
+```
+
+### Manual Install (Git Clone)
 
 ```bash
 git clone https://github.com/0xHeisenbug/WidgetStormVisualizer.git
 cd WidgetStormVisualizer
 chmod +x install.sh
-./install.sh
+./install.sh            # Interactive menu (or pass --all / --widget-only / --background-only)
 ```
 
-### Adding the Widget to Your Desktop
+---
+
+## 🖥️ Post-Install Setup
+
+### 1. Add StormPulse Visualizer to Your Desktop
 
 1. Right-click anywhere on your KDE Plasma 6 desktop → **Add Widgets…**
 2. Search for **StormPulse Visualizer**.
 3. Drag and drop it onto your desktop (for example, the bottom-right corner).
-4. Right-click the widget → **Configure StormPulse Visualizer…** to personalize it.
+4. Right-click the widget → **Configure StormPulse Visualizer…** to customize colors, mode, sensitivity, and FPS.
+
+### 2. Activate `BackgroundStorm.mp4` as a Live Wallpaper (KDE Plasma 6)
+
+The installer saves the video to:
+`~/.local/share/wallpapers/WidgetStormVisualizer/BackgroundStorm.mp4`
+
+1. Right-click your desktop → **Desktop and Wallpaper…**
+2. Next to **Wallpaper Type**, click **Get New Plugins…** and install **Smart Video Wallpaper Reborn** (if not already installed).
+3. Switch **Wallpaper Type** to **Smart Video Wallpaper Reborn**.
+4. Add `~/.local/share/wallpapers/WidgetStormVisualizer/BackgroundStorm.mp4` and click **Apply**.
 
 ---
 
@@ -86,30 +120,36 @@ Right-click the widget → **Configure StormPulse Visualizer…** to adjust:
 
 ## 🗑️ Uninstall
 
+### Interactive Menu (Choose Widget / Background / All)
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/0xHeisenbug/WidgetStormVisualizer/main/uninstall.sh | bash
 ```
 
-Or if you cloned the repository locally:
+### Direct CLI Flags
 
 ```bash
-chmod +x uninstall.sh
-./uninstall.sh
+# Uninstall everything (Widget + Live Background)
+curl -fsSL https://raw.githubusercontent.com/0xHeisenbug/WidgetStormVisualizer/main/uninstall.sh | bash -s -- --all
+
+# Uninstall Widget only (keeps BackgroundStorm.mp4)
+curl -fsSL https://raw.githubusercontent.com/0xHeisenbug/WidgetStormVisualizer/main/uninstall.sh | bash -s -- --widget-only
+
+# Remove BackgroundStorm.mp4 only (keeps Widget)
+curl -fsSL https://raw.githubusercontent.com/0xHeisenbug/WidgetStormVisualizer/main/uninstall.sh | bash -s -- --background-only
 ```
 
-This removes `org.0xheisenbug.widgetstormvisualizer` via `kpackagetool6`, terminates any active audio helper processes, and cleans up `~/.config/widgetstormvisualizer`.
+Removing the background deletes only `BackgroundStorm.mp4` and removes its folder only if empty (`rmdir`), leaving any other user wallpaper files untouched.
 
 ---
 
 ## 🛠️ Troubleshooting
 
 - **Widget does not appear in "Add Widgets" right after installing**
-  Reload the Plasma shell so KDE refreshes its plugin index:
   ```bash
   systemctl --user restart plasma-plasmashell
   ```
-- **No waveform movement / "Audio backend not found" banner**
-  Ensure `cava` is installed and PipeWire/PulseAudio is active:
+- **No waveform movement / "Audio Backend Unavailable" banner**
   ```bash
   # Garuda / Arch Linux
   sudo pacman -S cava
