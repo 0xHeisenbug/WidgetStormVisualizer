@@ -1,0 +1,22 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "0xHeisenbug",
+                "Email": "0xheisenbug@users.noreply.github.com"
+            }
+        ],
+        "Category": "Multimedia",
+        "Description": "StormPulse ECG heartbeat and lightning audio visualizer designed for KDE Plasma 6 and Garuda Dr460nized.",
+        "EnabledByDefault": true,
+        "Icon": "audio-spectrum-symbolic",
+        "Id": "org.0xheisenbug.widgetstormvisualizer",
+        "License": "MIT",
+        "Name": "StormPulse Visualizer",
+        "Version": "1.0.0",
+        "Website": "https://github.com/0xHeisenbug/WidgetStormVisualizer"
+    },
+    "KPackageStructure": "Plasma/Applet",
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-Plasma-MainScript": "ui/main.qml"
+}
