@@ -12,6 +12,13 @@ REPO_URL="https://github.com/0xHeisenbug/WidgetStormVisualizer"
 ARCHIVE_URL="${REPO_URL}/archive/refs/heads/main.tar.gz"
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/widgetstormvisualizer"
 TEMP_DIR=""
+AUTO_YES=0
+
+for arg in "$@"; do
+    case "${arg}" in
+        -y|--yes) AUTO_YES=1 ;;
+    esac
+done
 
 # Colors
 PURPLE='\033[1;35m'
@@ -39,7 +46,13 @@ ask_yes_no() {
     local default="${2:-y}"
     local reply=""
 
-    if [[ -r /dev/tty ]]; then
+    if [[ "${AUTO_YES}" -eq 1 ]]; then
+        info "${prompt} -> auto-confirmed (--yes)"
+        return 0
+    fi
+
+    # Safe check for an actual controlling terminal (works with `curl ... | bash` and non-interactive CI/pipes)
+    if [[ -t 1 ]] && (: </dev/tty) 2>/dev/null; then
         if [[ "${default}" == "y" ]]; then
             printf "${PURPLE}[?]${RESET} %s [Y/n]: " "${prompt}" > /dev/tty
         else
@@ -47,6 +60,7 @@ ask_yes_no() {
         fi
         IFS= read -r reply < /dev/tty || reply=""
     else
+        info "Non-interactive session detected — using default '${default}' for: ${prompt}"
         reply="${default}"
     fi
 
@@ -283,6 +297,8 @@ main() {
     printf "    3. Drag & drop it onto your desktop (e.g. bottom-right corner)\n"
     printf "    4. Right-click the widget -> ${PURPLE}Configure StormPulse Visualizer${RESET}\n"
     printf "       to customize colors, ECG/Lightning mode, sensitivity & FPS.\n\n"
+    printf "  ${DIM}Quick standalone test (Bash / Zsh / Fish):${RESET}\n"
+    printf "    ${CYAN}plasmawindowed %s${RESET}\n\n" "${PLASMOID_ID}"
 
     if command -v systemctl >/dev/null 2>&1 && systemctl --user is-active plasma-plasmashell >/dev/null 2>&1; then
         if ask_yes_no "Restart plasmashell now so KDE immediately discovers the widget?" "n"; then

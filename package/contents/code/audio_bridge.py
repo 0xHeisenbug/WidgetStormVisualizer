@@ -29,7 +29,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
 
 DEFAULT_PORT = 47210
@@ -67,6 +67,7 @@ class AudioState:
         self.status = "starting"  # starting | ok | error
         self.backend = "none"
         self.error = ""
+        self.hint = ""
         self.seq = 0
         self.bars: List[float] = [0.0] * bars
         self.bass = 0.0
@@ -79,18 +80,31 @@ class AudioState:
         self._last_beat_time = 0.0
 
     def update_bars(self, values: List[float], backend: str) -> None:
-        n = len(values)
-        if n == 0:
+        if not values:
             return
 
+        # Sanitize NaN/Inf/out-of-range inputs so serialized JSON is always strictly valid
+        clean: List[float] = []
+        for raw in values[: self.bars_count]:
+            try:
+                v = float(raw)
+                if not math.isfinite(v):
+                    v = 0.0
+            except (TypeError, ValueError):
+                v = 0.0
+            clean.append(max(0.0, min(1.0, v)))
+        if len(clean) < self.bars_count:
+            clean.extend([0.0] * (self.bars_count - len(clean)))
+
+        n = len(clean)
         bass_end = max(1, int(n * 0.22))
         mid_end = max(bass_end + 1, int(n * 0.65))
 
-        bass = sum(values[:bass_end]) / bass_end
-        mid = sum(values[bass_end:mid_end]) / max(1, mid_end - bass_end)
-        treble = sum(values[mid_end:]) / max(1, n - mid_end)
-        peak = max(values)
-        rms = math.sqrt(sum(v * v for v in values) / n)
+        bass = sum(clean[:bass_end]) / bass_end
+        mid = sum(clean[bass_end:mid_end]) / max(1, mid_end - bass_end)
+        treble = sum(clean[mid_end:]) / max(1, n - mid_end)
+        peak = max(clean)
+        rms = math.sqrt(sum(v * v for v in clean) / n)
 
         # Transient / beat detection for crisp ECG spikes & electric jitter
         energy = bass * 0.65 + mid * 0.25 + peak * 0.10
@@ -105,8 +119,9 @@ class AudioState:
             self.status = "ok"
             self.backend = backend
             self.error = ""
+            self.hint = ""
             self.seq += 1
-            self.bars = values
+            self.bars = clean
             self.bass = round(bass, 4)
             self.mid = round(mid, 4)
             self.treble = round(treble, 4)
@@ -114,11 +129,12 @@ class AudioState:
             self.peak = round(peak, 4)
             self.beat = round(beat_strength, 4)
 
-    def set_error(self, message: str, backend: str = "none") -> None:
+    def set_error(self, message: str, hint: str = "", backend: str = "none") -> None:
         with self._lock:
             self.status = "error"
             self.backend = backend
             self.error = message
+            self.hint = hint
             self.seq += 1
             self.bars = [0.0] * self.bars_count
             self.bass = 0.0
@@ -134,6 +150,7 @@ class AudioState:
                 "status": self.status,
                 "backend": self.backend,
                 "error": self.error,
+                "hint": self.hint,
                 "seq": self.seq,
                 "bass": self.bass,
                 "mid": self.mid,
@@ -143,7 +160,7 @@ class AudioState:
                 "beat": self.beat,
                 "bars": [round(v, 3) for v in self.bars],
             }
-        return json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        return json.dumps(payload, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
 
 class AudioCaptureWorker(threading.Thread):
@@ -378,13 +395,13 @@ class AudioCaptureWorker(threading.Thread):
             # 5. Report helpful error to the widget UI and retry gently every 3s
             if not cava_bin and not parec_bin and not pw_cat_bin:
                 self.state.set_error(
-                    "Audio backend not found. Install cava (e.g. sudo pacman -S cava) "
-                    "or ensure PipeWire/PulseAudio is active."
+                    "No audio capture backend found (cava / parec / pw-cat).",
+                    hint="sudo pacman -S cava",
                 )
             else:
                 self.state.set_error(
-                    "Unable to attach to PipeWire/PulseAudio output. "
-                    "Ensure audio service is running or install cava (sudo pacman -S cava)."
+                    "Unable to attach to PipeWire/PulseAudio output.",
+                    hint="systemctl --user status pipewire pipewire-pulse",
                 )
             self.stop_event.wait(3.0)
 
@@ -396,8 +413,8 @@ class ReusableThreadingHTTPServer(http.server.ThreadingHTTPServer):
 
 def create_handler(
     state: AudioState,
-    touch_client: callable,
-    request_shutdown: callable,
+    touch_client: Callable[[], None],
+    request_shutdown: Callable[[], None],
 ):
     class BridgeHandler(http.server.BaseHTTPRequestHandler):
         def log_message(self, format: str, *args) -> None:
@@ -417,7 +434,7 @@ def create_handler(
 
         def do_GET(self) -> None:
             path = self.path.split("?", 1)[0]
-            if path == "/frame":
+            if path in ("/frame", "/data"):
                 touch_client()
                 self._send_json(state.to_json_bytes())
             elif path == "/health":
@@ -427,7 +444,8 @@ def create_handler(
                         "status": state.status,
                         "backend": state.backend,
                         "pid": os.getpid(),
-                    }
+                    },
+                    allow_nan=False,
                 ).encode("utf-8")
                 self._send_json(body)
             elif path == "/shutdown":
@@ -466,6 +484,12 @@ def main() -> int:
     )
     parser.add_argument("--config", type=str, default="", help="Optional custom cava config path")
     args = parser.parse_args()
+
+    # Clamp CLI arguments to safe bounds
+    args.port = max(1024, min(65535, args.port))
+    args.bars = max(8, min(256, args.bars))
+    args.fps = max(15, min(60, args.fps))
+    args.idle_timeout = max(1.0, args.idle_timeout)
 
     # Avoid spawning duplicate bridges on the same port
     if _is_port_in_use(args.port):

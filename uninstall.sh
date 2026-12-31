@@ -10,6 +10,13 @@ set -euo pipefail
 PLASMOID_ID="org.0xheisenbug.widgetstormvisualizer"
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/widgetstormvisualizer"
 TMP_RUNTIME_DIR="/tmp/widgetstormvisualizer-$(id -u)"
+AUTO_YES=0
+
+for arg in "$@"; do
+    case "${arg}" in
+        -y|--yes) AUTO_YES=1 ;;
+    esac
+done
 
 PURPLE='\033[1;35m'
 CYAN='\033[1;36m'
@@ -26,7 +33,13 @@ ask_yes_no() {
     local default="${2:-n}"
     local reply=""
 
-    if [[ -r /dev/tty ]]; then
+    if [[ "${AUTO_YES}" -eq 1 ]]; then
+        reply="${default}"
+        [[ "${reply}" =~ ^[Yy]$ ]]
+        return
+    fi
+
+    if [[ -t 1 ]] && (: </dev/tty) 2>/dev/null; then
         if [[ "${default}" == "y" ]]; then
             printf "${PURPLE}[?]${RESET} %s [Y/n]: " "${prompt}" > /dev/tty
         else
